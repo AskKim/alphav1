@@ -38,9 +38,35 @@ jobs:
           VITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: |
           bun run build
-          test -f dist/robots.txt || { echo "Missing dist/robots.txt" >&2; exit 1; }
-          test -f dist/sitemap.xml || { echo "Missing dist/sitemap.xml" >&2; exit 1; }
-          test -f dist/404.html || cp dist/index.html dist/404.html
+          cat <<'EOF' > dist/robots.txt
+          User-agent: *
+          Disallow: /
+          EOF
+          rm -f dist/sitemap.xml
+          node -e '
+            const fs = require("fs");
+            const robotsMeta = "<meta name=\"robots\" content=\"noindex, nofollow, noarchive\" />";
+            let html = fs.readFileSync("dist/index.html", "utf8");
+            if (/<meta\s+name="robots"[^>]*>/i.test(html)) {
+              html = html.replace(/<meta\s+name="robots"[^>]*>/i, robotsMeta);
+            } else {
+              html = html.replace("</head>", `  ${robotsMeta}\n  </head>`);
+            }
+            html = html.replace(/\s*<link\s+rel="canonical"[^>]*>\s*/i, "\n");
+            fs.writeFileSync("dist/index.html", html);
+            if (fs.existsSync("dist/404.html")) {
+              let h404 = fs.readFileSync("dist/404.html", "utf8");
+              if (!/<meta\s+name="robots"/i.test(h404)) {
+                h404 = h404.replace("</head>", `  ${robotsMeta}\n  </head>`);
+                fs.writeFileSync("dist/404.html", h404);
+              }
+            } else {
+              fs.copyFileSync("dist/index.html", "dist/404.html");
+            }
+          '
+          grep -q "^Disallow: /$" dist/robots.txt || { echo "dist/robots.txt missing Disallow: /" >&2; exit 1; }
+          grep -q 'noindex, nofollow, noarchive' dist/index.html || { echo "dist/index.html missing noindex meta" >&2; exit 1; }
+          test ! -e dist/sitemap.xml || { echo "dist/sitemap.xml should not exist" >&2; exit 1; }
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
